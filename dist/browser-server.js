@@ -873,6 +873,7 @@ class BridgeSession {
             viewportDeltas: browserCapabilities.viewportDeltas === true,
             viewportStatusPatchV1: browserCapabilities.viewportStatusPatchV1 === true,
             worldViewportV1: browserCapabilities.worldViewportV1 === true,
+            terrainRefsV1: browserCapabilities.terrainRefsV1 === true,
             compactMapStaticV1: browserCapabilities.compactMapStaticV1 === true,
             compactMapStaticV2: browserCapabilities.compactMapStaticV2 === true,
             compactMapStaticPackedV1: browserCapabilities.compactMapStaticPackedV1 === true,

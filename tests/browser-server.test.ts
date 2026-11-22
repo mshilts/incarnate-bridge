@@ -383,7 +383,7 @@ test("replacement browser negotiates before map replay on the same game socket",
   try {
     const first = await connectBrowser(bridge.port);
     first.ws.send(JSON.stringify({ type: "client_capabilities", assetDeliveryVersion: 3, viewportDeltas: true,
-      viewportStatusPatchV1: true, worldViewportV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true }));
+      viewportStatusPatchV1: true, worldViewportV1: true, terrainRefsV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true }));
     await waitFor(() => first.packets.some((packet) => packet.type === "map_static"), "compact first baseline");
     assert(first.packets.some((packet) => packet.type === "map_static" && packet.cellEncoding === "palette-v1"));
 
@@ -403,6 +403,8 @@ test("replacement browser negotiates before map replay on the same game socket",
     assert.equal(capabilities[0].viewportStatusPatchV1, true);
     assert.equal(capabilities[0].worldViewportV1, true,
       "the continuous world viewport opt-in reaches the current Java attachment");
+    assert.equal(capabilities[0].terrainRefsV1, true, "explicit terrain references reach the game server");
+    assert.equal(capabilities[1].terrainRefsV1, false, "terrain references reset for a legacy replacement");
     assert.equal(capabilities[1].compactMapStaticV1, false);
     assert.equal(capabilities[1].compactMapStaticV2, false,
       "static v2 support resets for a legacy replacement");
@@ -416,7 +418,7 @@ test("replacement browser negotiates before map replay on the same game socket",
       "continuous world viewport support resets for a legacy replacement");
     const third = await connectBrowser(bridge.port);
     third.ws.send(JSON.stringify({ type: "client_capabilities", viewportDeltas: true,
-      viewportStatusPatchV1: true, worldViewportV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true, compactCellsV1: true }));
+      viewportStatusPatchV1: true, worldViewportV1: true, terrainRefsV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true, compactCellsV1: true }));
     await waitFor(() => third.packets.some((packet) => packet.type === "map_static"), "compact replacement baseline");
     assert(third.packets.some((packet) => packet.type === "map_static" && packet.cellEncoding === "palette-v1"));
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.viewportStatusPatchV1, true,
@@ -429,13 +431,17 @@ test("replacement browser negotiates before map replay on the same game socket",
       "replacement can explicitly opt back in to packed IDs");
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.worldViewportV1, true,
       "a new attachment can opt back in to continuous world viewports");
+    assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.terrainRefsV1, true,
+      "a replacement can explicitly opt back in to terrain references");
     const fourth = await connectBrowser(bridge.port);
-    fourth.ws.send(JSON.stringify({ type: "client_capabilities", worldViewportV1: "true", compactMapStaticPackedV1: "true" }));
+    fourth.ws.send(JSON.stringify({ type: "client_capabilities", worldViewportV1: "true", terrainRefsV1: "true", compactMapStaticPackedV1: "true" }));
     await waitFor(() => fourth.packets.some((packet) => packet.type === "map_static"), "invalid opt-in replacement baseline");
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.worldViewportV1, false,
       "only a boolean true opts in to continuous world viewports");
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.compactMapStaticPackedV1, false,
       "packed IDs require boolean true");
+    assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.terrainRefsV1, false,
+      "terrain references require boolean true");
     assert.equal(mockAi.connectionCount, 1);
     fourth.ws.close();
     await once(fourth.ws, "close");
@@ -444,6 +450,40 @@ test("replacement browser negotiates before map replay on the same game socket",
     await mockAi.close();
     key.close();
   }
+});
+
+test("terrain mask commands and batch/page packets pass through unchanged", async () => {
+  const key = createTestKey();
+  const mockAi = await startMockAiServer({ ackCapabilities: true, sendTerrainMasks: true });
+  const bridge = await startBrowserBridgeServer({
+    aiHost: "127.0.0.1", aiPort: mockAi.port, wsHost: "127.0.0.1", wsPort: 0,
+    account: "matt", keyLabel: "device", keyPath: key.path, character: "Matthew_mage", radius: 6,
+    sessionToken: TOKEN, allowedOrigin: ORIGIN
+  });
+  try {
+    const browser = await connectBrowser(bridge.port);
+    browser.ws.send(JSON.stringify({ type: "client_capabilities", terrainRefsV1: true }));
+    await waitFor(() => browser.packets.some((packet) => packet.type === "session_ready"), "browser activation");
+    const scope = { attachmentId: "1", generation: 1, selectionId: "selection-1" };
+    const pull = { type: "terrain_mask_pull", ...scope, requestId: "mask-1", viewportRevision: 12,
+      cursor: 0, bounds: { left: 1, top: 2, width: 3, height: 4 }, stream: true, credits: 2 };
+    browser.ws.send(JSON.stringify(pull));
+    await waitFor(() => browser.packets.some((packet) => packet.type === "terrain_mask_batch"), "terrain mask batch");
+    assert.deepEqual(mockAi.received.find((packet) => packet.type === "terrain_mask_pull"), { schemaVersion: 1, ...pull });
+    assert.deepEqual(browser.packets.find((packet) => packet.type === "terrain_mask_batch"),
+      { type: "terrain_mask_batch", ...scope, requestId: "mask-1", viewportRevision: 12, mapName: "World", catalogGeneration: 9,
+        cursor: 0, nextCursor: 1, ackToken: "batch-ack",
+        pages: [{ originX: 0, originY: 0, width: 8, height: 8, sha256: "c".repeat(64),
+          data: "YWJj", terrainRefs: [[4, 5, "a".repeat(32)]] }] });
+    const credit = { type: "terrain_mask_credit", ...scope, requestId: "mask-1", viewportRevision: 12, ackToken: "batch-ack" };
+    browser.ws.send(JSON.stringify(credit));
+    await waitFor(() => browser.packets.some((packet) => packet.type === "terrain_mask_page"), "terrain mask page");
+    assert.deepEqual(mockAi.received.find((packet) => packet.type === "terrain_mask_credit"), { schemaVersion: 1, ...credit });
+    assert.deepEqual(browser.packets.find((packet) => packet.type === "terrain_mask_page"),
+      { type: "terrain_mask_page", ...scope, requestId: "mask-1", viewportRevision: 12, mapName: "World",
+        catalogGeneration: 9, cursor: 1, done: true });
+    browser.ws.close(); await once(browser.ws, "close");
+  } finally { await bridge.close(); await mockAi.close(); key.close(); }
 });
 
 test("browser capabilities survive a delayed game hello", async () => {
@@ -1238,6 +1278,7 @@ async function startMockAiServer(options: {
   sendCoalescedValidLinesAfterHello?: boolean;
   sendMapOnQuery?: boolean;
   sendPackedMapOnQuery?: boolean;
+  sendTerrainMasks?: boolean;
   ackCapabilities?: boolean;
   sendPriorMapOnCapabilities?: boolean;
   helloDelayMs?: number;
@@ -1311,6 +1352,18 @@ async function startMockAiServer(options: {
               : { type: "map_static", mapName: "Test Map", widthCells: 1, heightCells: 1,
                   cells: [{ x: 0, y: 0, tile: "floor", blocking: false, tags: [] }] });
             send(socket, { type: "viewport", mapName: "Test Map", cells: [], entities: [], status: {} });
+          }
+          if (options.sendTerrainMasks && packet.type === "terrain_mask_pull") {
+            send(socket, { type: "terrain_mask_batch", attachmentId: packet.attachmentId, generation: packet.generation,
+              selectionId: packet.selectionId, requestId: packet.requestId, viewportRevision: packet.viewportRevision,
+              mapName: "World", catalogGeneration: 9, cursor: packet.cursor, nextCursor: 1, ackToken: "batch-ack",
+              pages: [{ originX: 0, originY: 0, width: 8, height: 8, sha256: "c".repeat(64),
+                data: "YWJj", terrainRefs: [[4, 5, "a".repeat(32)]] }] });
+          }
+          if (options.sendTerrainMasks && packet.type === "terrain_mask_credit") {
+            send(socket, { type: "terrain_mask_page", attachmentId: packet.attachmentId, generation: packet.generation,
+              selectionId: packet.selectionId, requestId: packet.requestId, viewportRevision: packet.viewportRevision,
+              mapName: "World", catalogGeneration: 9, cursor: 1, done: true });
           }
           if (packet.type === "character_select") {
             characterSelected = true;
