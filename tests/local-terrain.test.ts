@@ -33,7 +33,7 @@ test('local bridge to real Java scoped terrain fixture', {skip: !process.env.INC
   const ready=new Promise<string>((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('fixture timeout')),10000);
     ws.on('message',data=>{const p=JSON.parse(String(data)); if(p.type==='viewport' && typeof p.gatewayAttachmentId==='string'){clearTimeout(timer);resolve(p.gatewayAttachmentId);}}); ws.on('error',reject);});
   try {
-    await once(ws,'open');ws.send(JSON.stringify({type:'client_capabilities',layeredTerrainV1:true}));const attachment=await ready;
+    await once(ws,'open');ws.send(JSON.stringify({type:'client_capabilities',layeredTerrainV1:true,assetDeliveryVersion:3}));const attachment=await ready;
     const response=await fetch(`http://127.0.0.1:${bridge.port}/play/terrain-masks`,{method:'POST',headers:{origin,authorization:`Bearer ${token}`,
       'x-incarnate-browser-session':id,'content-type':'application/json'},body:JSON.stringify({attachmentId:attachment,
       mapId:'town',viewportRevision:1,cells:[{x:1,y:2,maskAssetKey:'terrain-mask/'+'a'.repeat(64)}]})});
