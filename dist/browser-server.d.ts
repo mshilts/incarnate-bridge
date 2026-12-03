@@ -17,6 +17,7 @@ export interface BrowserBridgeOptions {
     ownerAccount?: string;
     ownerKeyLabel?: string;
     keyFingerprint?: string;
+    keepAlive?: boolean;
     lifecycleTimings?: Partial<BrowserBridgeLifecycleTimings>;
 }
 export interface BrowserBridgeLifecycleTimings {

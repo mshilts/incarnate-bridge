@@ -231,6 +231,20 @@ test("browser reconnect cancels the detach timer and stale timer generation", as
   }
 });
 
+test("supervised bridge accepts a fresh session after reconnect grace expires", async () => {
+  const key=createTestKey(); const mockAi=await startMockAiServer();
+  const bridge=await startBrowserBridgeServer({aiHost:'127.0.0.1',aiPort:mockAi.port,wsHost:'127.0.0.1',wsPort:0,
+    account:'matt',keyLabel:'device',keyPath:key.path,character:'Matthew_mage',radius:6,
+    sessionToken:TOKEN,allowedOrigin:ORIGIN,keepAlive:true,lifecycleTimings:{reconnectGraceMs:50,initialAttachTimeoutMs:50}});
+  try {
+    await delay(100);
+    const first=await connectBrowser(bridge.port); await waitFor(()=>hasReadyBrowserSession(first.packets),'first ready');
+    first.ws.close(); await once(first.ws,'close'); await waitFor(()=>mockAi.closedConnectionCount===1,'old session closed');
+    const second=await connectBrowser(bridge.port); await waitFor(()=>hasReadyBrowserSession(second.packets),'replacement ready');
+    assert.equal(mockAi.connectionCount,2); second.ws.close();
+  } finally { await bridge.close(); await mockAi.close(); key.close(); }
+});
+
 test("browser IDs isolate sessions, replay their own selection, and clean up independently", async () => {
   const key = createTestKey();
   const mockAi = await startMockAiServer({ recognizeProbe: true, selectionId: "selection-17" });
@@ -686,6 +700,7 @@ test("CLI exits after an authenticated browser requests bridge disconnect", asyn
 
   try {
     await waitFor(() => output.includes("bridge listening on"), "CLI should announce the browser bridge");
+    assert(!output.includes(TOKEN), "CLI logs must not disclose the session token");
     const port = Number(output.match(/bridge listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1]);
     assert(Number.isInteger(port) && port > 0, "CLI should report its assigned bridge port");
     const browser = await connectBrowser(port);

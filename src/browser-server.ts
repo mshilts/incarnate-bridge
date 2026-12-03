@@ -34,6 +34,7 @@ export interface BrowserBridgeOptions {
   ownerAccount?: string;
   ownerKeyLabel?: string;
   keyFingerprint?: string;
+  keepAlive?: boolean;
   lifecycleTimings?: Partial<BrowserBridgeLifecycleTimings>;
 }
 
@@ -210,7 +211,7 @@ export async function startBrowserBridgeServer(options: BrowserBridgeOptions): P
       createdSession = new BridgeSession(sessionOptions, gameConfig, timings, () => {
         if (sessions.get(id) === createdSession) {
           sessions.delete(id);
-          if (sessions.size === 0) {
+          if (sessions.size === 0 && !options.keepAlive) {
             void closeServer();
           }
         }
@@ -269,7 +270,7 @@ export async function startBrowserBridgeServer(options: BrowserBridgeOptions): P
     })();
     return closePromise;
   };
-  initialAttachTimer = setTimeout(() => {
+  if (!options.keepAlive) initialAttachTimer = setTimeout(() => {
     void closeServer();
   }, timings.initialAttachTimeoutMs);
   return {

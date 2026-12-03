@@ -411,14 +411,15 @@ async function commandBrowserStart(options) {
             ownerHost: options.ownerHost || (options.transport === "ssh" ? options.sshHost : options.aiHost),
             ownerAccount: options.ownerAccount.trim() || options.account.trim(),
             ownerKeyLabel: options.ownerKeyLabel.trim() || options.keyLabel,
-            keyFingerprint: fingerprintPublicKey(publicKey)
+            keyFingerprint: fingerprintPublicKey(publicKey),
+            keepAlive: process.env.INCARNATE_BROWSER_BRIDGE_KEEP_ALIVE === "true"
         });
     }
     catch (error) {
         tunnel?.close();
         throw error;
     }
-    process.stdout.write(`${options.gameConfig.displayName} bridge listening on ws://${options.wsHost}:${server.port}/?token=${options.sessionToken}\n`);
+    process.stdout.write(`${options.gameConfig.displayName} bridge listening on ws://${options.wsHost}:${server.port}/?token=REDACTED\n`);
     process.stdout.write(`Allowed browser origin: ${resolvedOrigin}\n`);
     process.stdout.write(`Bridge instance: ${options.instanceId}\n`);
     let stopPromise = null;

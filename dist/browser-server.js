@@ -185,7 +185,7 @@ export async function startBrowserBridgeServer(options) {
             createdSession = new BridgeSession(sessionOptions, gameConfig, timings, () => {
                 if (sessions.get(id) === createdSession) {
                     sessions.delete(id);
-                    if (sessions.size === 0) {
+                    if (sessions.size === 0 && !options.keepAlive) {
                         void closeServer();
                     }
                 }
@@ -244,9 +244,10 @@ export async function startBrowserBridgeServer(options) {
         })();
         return closePromise;
     };
-    initialAttachTimer = setTimeout(() => {
-        void closeServer();
-    }, timings.initialAttachTimeoutMs);
+    if (!options.keepAlive)
+        initialAttachTimer = setTimeout(() => {
+            void closeServer();
+        }, timings.initialAttachTimeoutMs);
     return {
         port: address?.port ?? options.wsPort,
         close: closeServer,
