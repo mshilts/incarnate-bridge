@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import net from "node:net";
@@ -53,12 +53,37 @@ test("browser bridge rejects bad token and wrong origin before opening a session
   try {
     await assertRejected(bridge.port, "bad-token", ORIGIN);
     await assertRejected(bridge.port, TOKEN, "http://attacker.invalid");
+    const endpoint = `http://127.0.0.1:${bridge.port}/play/terrain-masks`;
+    const headers = { authorization: `Bearer ${TOKEN}`, origin: ORIGIN, 'x-incarnate-browser-session': randomUUID(), 'content-type':'application/json' };
+    assert.equal((await fetch(endpoint, {method:'POST',headers:{...headers,authorization:'Bearer bad'},body:'{}'})).status,403);
+    assert.equal((await fetch(endpoint, {method:'POST',headers:{...headers,origin:'http://attacker.invalid'},body:'{}'})).status,403);
+    assert.equal((await fetch(endpoint, {method:'POST',headers,body:'{}'})).status,403);
     assert.equal(mockAi.received.length, 0, "policy-rejected browsers should not connect to the AI socket");
   } finally {
     await bridge.close();
     await mockAi.close();
     key.close();
   }
+});
+
+test("local terrain uses an independently authenticated control socket", async () => {
+  const key = createTestKey();
+  const mockAi = await startMockAiServer({sendLocalTerrain:true});
+  const bridge = await startBrowserBridgeServer({aiHost:'127.0.0.1',aiPort:mockAi.port,wsHost:'127.0.0.1',wsPort:0,
+    account:'matt',keyLabel:'device',keyPath:key.path,character:'Matthew_mage',radius:6,sessionToken:TOKEN,allowedOrigin:ORIGIN});
+  const id=randomUUID(); const browser=await connectBrowser(bridge.port,id);
+  try {
+    browser.ws.send(JSON.stringify({type:'client_capabilities',layeredTerrainV1:true}));
+    await waitFor(() => browser.packets.some(p => p.type === 'session_ready'), 'ready');
+    const keyId='terrain-mask/'+'a'.repeat(64);
+    const res=await fetch(`http://127.0.0.1:${bridge.port}/play/terrain-masks`,{method:'POST',headers:{origin:ORIGIN,
+      authorization:`Bearer ${TOKEN}`,'x-incarnate-browser-session':id,'content-type':'application/json'},body:JSON.stringify({attachmentId:'attachment',mapId:'world',viewportRevision:1,cells:[{x:1,y:2,maskAssetKey:keyId}]})});
+    assert.equal(res.status,200);
+    assert.equal((await res.json() as {files:unknown[]}).files.length,1);
+    assert.equal(mockAi.connectionCount,2);
+    assert.equal(mockAi.received.filter(p => p.type === 'local_terrain_mask_batch').length,1);
+    assert.ok(mockAi.received.some(p => p.type === 'client_capabilities' && p.layeredTerrainV1 === true));
+  } finally { browser.ws.close(); await bridge.close(); await mockAi.close(); key.close(); }
 });
 
 test("browser bridge refuses to start without a session token", async () => {
@@ -1279,6 +1304,7 @@ async function startMockAiServer(options: {
   sendMapOnQuery?: boolean;
   sendPackedMapOnQuery?: boolean;
   sendTerrainMasks?: boolean;
+  sendLocalTerrain?: boolean;
   ackCapabilities?: boolean;
   sendPriorMapOnCapabilities?: boolean;
   helloDelayMs?: number;
@@ -1329,6 +1355,13 @@ async function startMockAiServer(options: {
         if (line) {
           const packet = JSON.parse(line) as Record<string, unknown>;
           received.push(packet);
+          if (options.sendLocalTerrain && packet.type === 'local_terrain_mask_batch') {
+            const cells=packet.cells as Array<{maskAssetKey:string}>;
+            const data=Buffer.from('RIFF0000WEBPabc');
+            send(socket,{type:'local_terrain_mask_result',ok:true,attachmentId:packet.attachmentId,mapId:packet.mapId,
+              viewportRevision:packet.viewportRevision,files:[{maskAssetKey:cells[0].maskAssetKey,
+                sha256:createHash('sha256').update(data).digest('hex'),data:data.toString('base64')}]});
+          }
           if (packet.type === "client_capabilities") {
             if (characterSelected && options.sendPriorMapOnCapabilities) {
               send(socket, { type: "map_static", mapName: "Stale Map", widthCells: 1, heightCells: 1,
