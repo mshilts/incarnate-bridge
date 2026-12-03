@@ -92,6 +92,7 @@ export async function startBrowserBridgeServer(options: BrowserBridgeOptions): P
   const httpServer = createServer((request, response) => {
     if (request.url?.split("?", 1)[0] === "/play/terrain-masks") {
       if (request.method !== "POST" || !isLoopbackAddress(request.socket.remoteAddress) ||
+          !(options.aiHost === "localhost" || isLoopbackAddress(options.aiHost)) ||
           !hasBearerToken(request, options.sessionToken) || !options.allowedOrigin || request.headers.origin !== options.allowedOrigin) {
         writeJsonResponse(response, 403, { error: "forbidden" }); return;
       }
