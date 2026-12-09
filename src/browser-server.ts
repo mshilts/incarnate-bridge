@@ -14,7 +14,6 @@ import {
 } from "./protocol.js";
 import { INCARNATE_GAME_CONFIG } from "./incarnate.js";
 import { fingerprintPublicKey, readPublicKey, signPayload } from "./openssh.js";
-import { fetchLocalTerrain, parseTerrainBatch } from "./local-terrain.js";
 
 export interface BrowserBridgeOptions {
   gameConfig?: BridgeGameConfig;
@@ -81,7 +80,6 @@ export async function startBrowserBridgeServer(options: BrowserBridgeOptions): P
   const startedAt = new Date().toISOString();
   // The empty key retains the original single-attachment behavior for older clients.
   const sessions = new Map<string, BridgeSession>();
-  let activeTerrainRequests = 0;
   let closing = false;
   let initialAttachTimer: ReturnType<typeof setTimeout> | null = null;
   let closePromise: Promise<void> | null = null;
@@ -91,45 +89,6 @@ export async function startBrowserBridgeServer(options: BrowserBridgeOptions): P
   });
   let closeServer: () => Promise<void> = async () => {};
   const httpServer = createServer((request, response) => {
-    if (request.url?.split("?", 1)[0] === "/play/terrain-masks") {
-      if (request.method !== "POST" || !isLoopbackAddress(request.socket.remoteAddress) ||
-          !(options.aiHost === "localhost" || isLoopbackAddress(options.aiHost)) ||
-          !hasBearerToken(request, options.sessionToken) || !options.allowedOrigin || request.headers.origin !== options.allowedOrigin) {
-        writeJsonResponse(response, 403, { error: "forbidden" }); return;
-      }
-      const id = request.headers["x-incarnate-browser-session"];
-      const session = typeof id === "string" && BROWSER_SESSION_ID.test(id) ? sessions.get(id) : undefined;
-      if (!session || !session.isBrowserAttached() || !session.getActiveAccount() || closing) {
-        writeJsonResponse(response, 403, { error: "session_unavailable" }); return;
-      }
-      if (activeTerrainRequests >= 8) { writeJsonResponse(response, 429, {error:"terrain_busy"}); return; }
-      activeTerrainRequests++;
-      let released = false;
-      let started = false;
-      const release = () => { if (!released) { released = true; activeTerrainRequests--; } };
-      response.once("close", () => { if (!started) release(); });
-      const generation = session.getAttachmentGeneration();
-      let raw = "", size = 0;
-      request.setEncoding("utf8");
-      request.on("data", (chunk: string) => { size += Buffer.byteLength(chunk); if (size > 65536) request.destroy(); else raw += chunk; });
-      request.on("error", release);
-      request.on("end", () => {
-        started = true;
-        void (async () => {
-          try {
-            const batch = parseTerrainBatch(JSON.parse(raw));
-            const result = await fetchLocalTerrain({host: options.aiHost, port: options.aiPort, account: session.getActiveAccount(),
-              keyLabel: options.keyLabel, keyPath: options.keyPath, namespace: gameConfig.signingNamespace}, batch);
-            if (!session.isBrowserAttached() || session.getAttachmentGeneration() !== generation || sessions.get(id as string) !== session) throw new Error("Attachment changed");
-            const body = JSON.stringify(result);
-            if (Buffer.byteLength(body) > 1024*1024) throw new Error("Terrain response too large");
-            response.setHeader("Cache-Control", "no-store"); response.setHeader("Content-Type", "application/json"); response.end(body);
-          } catch { if (!response.destroyed) writeJsonResponse(response, 403, {error:"terrain_request_rejected"}); }
-          finally { release(); }
-        })();
-      });
-      return;
-    }
     if (request.url?.split("?", 1)[0] !== STATUS_PATH) {
       writeJsonResponse(response, 404, { error: "not_found" });
       return;

@@ -4,8 +4,7 @@ import path from "node:path";
 export const BRIDGE_RESERVED_BROWSER_MESSAGE_TYPES = [
     "client_debug",
     "bridge_device_key",
-    "bridge_disconnect",
-    "local_terrain_mask_batch"
+    "bridge_disconnect"
 ];
 export const DEFAULT_BRIDGE_PROTOCOL_CONFIG = {
     hello: "hello",
