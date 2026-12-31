@@ -397,7 +397,7 @@ test("replacement browser negotiates before map replay on the same game socket",
   try {
     const first = await connectBrowser(bridge.port);
     first.ws.send(JSON.stringify({ type: "client_capabilities", assetDeliveryVersion: 3, viewportDeltas: true,
-      viewportStatusPatchV1: true, worldViewportV1: true, terrainRefsV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true }));
+      viewportStatusPatchV1: true, entityPatchesV1: true, worldViewportV1: true, terrainRefsV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true }));
     await waitFor(() => first.packets.some((packet) => packet.type === "map_static"), "compact first baseline");
     assert(first.packets.some((packet) => packet.type === "map_static" && packet.cellEncoding === "palette-v1"));
 
@@ -432,7 +432,7 @@ test("replacement browser negotiates before map replay on the same game socket",
       "continuous world viewport support resets for a legacy replacement");
     const third = await connectBrowser(bridge.port);
     third.ws.send(JSON.stringify({ type: "client_capabilities", viewportDeltas: true,
-      viewportStatusPatchV1: true, worldViewportV1: true, terrainRefsV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true, compactCellsV1: true }));
+      viewportStatusPatchV1: true, entityPatchesV1: true, worldViewportV1: true, terrainRefsV1: true, compactMapStaticV1: true, compactMapStaticV2: true, compactMapStaticPackedV1: true, compactCellsV1: true }));
     await waitFor(() => third.packets.some((packet) => packet.type === "map_static"), "compact replacement baseline");
     assert(third.packets.some((packet) => packet.type === "map_static" && packet.cellEncoding === "palette-v1"));
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.viewportStatusPatchV1, true,
@@ -448,7 +448,7 @@ test("replacement browser negotiates before map replay on the same game socket",
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.terrainRefsV1, true,
       "a replacement can explicitly opt back in to terrain references");
     const fourth = await connectBrowser(bridge.port);
-    fourth.ws.send(JSON.stringify({ type: "client_capabilities", worldViewportV1: "true", terrainRefsV1: "true", compactMapStaticPackedV1: "true" }));
+    fourth.ws.send(JSON.stringify({ type: "client_capabilities", viewportDeltas: true, entityPatchesV1: "true", worldViewportV1: "true", terrainRefsV1: "true", compactMapStaticPackedV1: "true" }));
     await waitFor(() => fourth.packets.some((packet) => packet.type === "map_static"), "invalid opt-in replacement baseline");
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.worldViewportV1, false,
       "only a boolean true opts in to continuous world viewports");
@@ -456,6 +456,17 @@ test("replacement browser negotiates before map replay on the same game socket",
       "packed IDs require boolean true");
     assert.equal(mockAi.received.filter((packet) => packet.type === "client_capabilities").at(-1)?.terrainRefsV1, false,
       "terrain references require boolean true");
+    const offers = mockAi.received.filter((packet) => packet.type === "client_capabilities");
+    const expected = [true, false, true, false];
+    assert.deepEqual(offers.map((packet) => packet.entityPatchesV1), expected,
+      "each attachment must explicitly opt in to entity patches with boolean true");
+    for (const [index, client] of [first, second, third, fourth].entries()) {
+      const ack = client.packets.findIndex((packet) => packet.type === "client_capabilities_ack");
+      const baseline = client.packets.findIndex((packet) => packet.type === "map_static");
+      assert(ack >= 0 && ack < baseline, "acknowledge patches before replaying the baseline");
+      assert.equal(client.packets[ack].generation, offers[index].generation);
+      assert.equal((client.packets[ack].accepted as Record<string, unknown>).entityPatchesV1, expected[index]);
+    }
     assert.equal(mockAi.connectionCount, 1);
     fourth.ws.close();
     await once(fourth.ws, "close");
@@ -1318,7 +1329,9 @@ async function startMockAiServer(options: {
             compactMapStaticPackedV1 = packet.compactMapStaticPackedV1 === true;
             if (options.ackCapabilities) {
               send(socket, { type: "client_capabilities_ack", attachmentId: packet.attachmentId,
-                accepted: { compactMapStaticV1 } });
+                generation: packet.generation,
+                accepted: { compactMapStaticV1, viewportDeltas: packet.viewportDeltas,
+                  entityPatchesV1: packet.viewportDeltas === true && packet.entityPatchesV1 === true } });
             }
           }
           if (packet.type === "query_viewport" && options.sendMapOnQuery) {

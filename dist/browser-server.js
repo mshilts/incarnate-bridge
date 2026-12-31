@@ -874,6 +874,7 @@ class BridgeSession {
             generation: attachmentId,
             viewportDeltas: browserCapabilities.viewportDeltas === true,
             viewportStatusPatchV1: browserCapabilities.viewportStatusPatchV1 === true,
+            entityPatchesV1: browserCapabilities.entityPatchesV1 === true,
             worldViewportV1: browserCapabilities.worldViewportV1 === true,
             terrainRefsV1: browserCapabilities.terrainRefsV1 === true,
             layeredTerrainV1: browserCapabilities.layeredTerrainV1 === true,
